@@ -1,7 +1,7 @@
 /* =========================================================
    學習護照・八大能力診斷・學習歷程時間軸・戰績證書圖卡(PNG)
    CSV成績單・進度通行碼(WY8K)・GAS雲端同步
-   （《文意新 8 課》閱讀練功房專用）
+   （《文意新 8 課》文意練功房專用）
    ========================================================= */
 (function () {
   function core() {
@@ -496,7 +496,7 @@
     const chapters = core().getChapters();
 
     const rows = [];
-    rows.push(['《文意新 8 課閱讀練功房》個人學習成績明細表']);
+    rows.push(['《文意新 8 課文意練功房》個人學習成績明細表']);
     rows.push(['班級', pf.className || '', '座號', pf.seatNo || '', '姓名', pf.studentName || '', '匯出時間', formatDateTime()]);
     rows.push([
       '航道稱號', stats.currentRank.title,

@@ -1,5 +1,5 @@
 /* =========================================================
-   《文意新 8 課》閱讀練功房 - 核心闖關、三色螢光筆測驗與錯題本引擎
+   《文意新 8 課》文意練功房 - 核心闖關、三色螢光筆測驗與錯題本引擎
    ========================================================= */
 (function () {
   const STORAGE_KEY = 'wenyi8_reading_state_v1';
@@ -1639,7 +1639,7 @@
   window.downloadWrongBook = function () {
     const text = buildWrongBookPlainText();
     if (!text) return showToast('目前沒有錯題可下載！');
-    const blob = new Blob([`《文意新 8 課閱讀練功房》個人錯題本\n\n${text}`], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([`《文意新 8 課文意練功房》個人錯題本\n\n${text}`], { type: 'text/plain;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = '文意新8課_個人錯題本.txt';
