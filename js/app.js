@@ -2,7 +2,8 @@
    《文意新 8 課》文意練功房 - 核心闖關、三色螢光筆測驗與錯題本引擎
    ========================================================= */
 (function () {
-  const STORAGE_KEY = 'wenyi8_reading_state_v1';
+  const BASE_STORAGE_KEY = 'wenyi8_reading_state_v2';
+  let activeStorageKey = null;
   const PASS_THRESHOLD = 0.6; // 答對率 >= 60% 即過關解鎖下一關
 
   let UNITS = [];
@@ -24,6 +25,7 @@
     favorites: [], // [unitId, ...]
     favQuestions: [], // ['unitId_qIndex', ...]
     wrongBook: {}, // { 'unitId_qIndex': { unitId, qIndex, wrongCount, lastTime } }
+    wrongStats: {}, // { 'unitId_qIndex': { unitId, qIndex, wrongCount, lastWrongAt, choices } }
     history: [] // [ { ts, unitId, title, correct, total, rate, stars, passed, mode } ]
   };
 
@@ -31,7 +33,7 @@
     return JSON.parse(JSON.stringify(defaultState));
   }
 
-  let state = loadState();
+  let state = cloneDefaultState();
   let currentView = 'map';
   let mapLayout = 'cards'; // 'cards' | 'matrix' | 'genre'
   let activeCh = 1;
@@ -50,9 +52,10 @@
   let pickedRandomUnitId = 1;
   let toastTimer = null;
 
-  function loadState() {
+  function loadStateForKey(key) {
+    if (!key) return cloneDefaultState();
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(key);
       if (!raw) return cloneDefaultState();
       const parsed = JSON.parse(raw);
       return {
@@ -63,6 +66,7 @@
         favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
         favQuestions: Array.isArray(parsed.favQuestions) ? parsed.favQuestions : [],
         wrongBook: parsed.wrongBook || {},
+        wrongStats: parsed.wrongStats || {},
         history: Array.isArray(parsed.history) ? parsed.history : []
       };
     } catch (e) {
@@ -71,9 +75,58 @@
   }
 
   function persistState() {
+    if (!activeStorageKey) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(activeStorageKey, JSON.stringify(state));
     } catch (e) {}
+  }
+
+  function setActiveAccountScope(scopeKey, verifiedProfile) {
+    activeStorageKey = scopeKey ? `${BASE_STORAGE_KEY}_${scopeKey}` : null;
+    state = loadStateForKey(activeStorageKey);
+    if (verifiedProfile) {
+      state.profile = {
+        className: verifiedProfile.className || state.profile.className || '',
+        seatNo: verifiedProfile.seatNo || state.profile.seatNo || '',
+        studentName: verifiedProfile.studentName || state.profile.studentName || ''
+      };
+      persistState();
+    }
+    if (!scopeKey) {
+      stopTTS();
+      currentUnit = null;
+      currentView = 'map';
+      document.querySelectorAll('.view-panel').forEach(p => p.classList.remove('active'));
+      const mapEl = document.getElementById('view-map');
+      if (mapEl) mapEl.classList.add('active');
+      const hero = document.getElementById('heroSection');
+      if (hero) hero.style.display = 'block';
+    } else {
+      refreshAllUI();
+    }
+  }
+
+  function isSiteUnlocked() {
+    return !!(window.Wenyi8Firebase && window.Wenyi8Firebase.isUnlocked());
+  }
+
+  function requireUnlocked(actionName) {
+    if (isSiteUnlocked()) return true;
+    const snap = window.Wenyi8Firebase?.getSnapshot();
+    if (snap && snap.role === 'student_pending') {
+      showToast('🔑 請先輸入班級邀請碼並登記座號，即可解鎖全部功能！');
+      window.Wenyi8Firebase.openJoinClassModal();
+    } else {
+      showToast(`🔒 請先使用龍門國中帳號（@lmjh.tp.edu.tw）登入${actionName ? '以使用' + actionName : ''}！`);
+    }
+    return false;
+  }
+
+  function isPdfAllowedForCurrentUser() {
+    const snap = window.Wenyi8Firebase?.getSnapshot();
+    if (!snap || snap.role === 'teacher') return true;
+    if (snap.classConfig && snap.classConfig.allowPdf === false) return false;
+    return true;
   }
 
   function escapeHtml(str) {
@@ -280,6 +333,13 @@
 
   // ---------------- 主視圖切換 ----------------
   window.switchView = function (viewName) {
+    if (!requireUnlocked()) return;
+    const snap = window.Wenyi8Firebase?.getSnapshot();
+    if (viewName === 'teacher' && (!snap || snap.role !== 'teacher')) {
+      showToast('⚠️ 此專區僅限教師白名單帳號存取。');
+      return;
+    }
+
     stopTTS();
     currentView = viewName;
 
@@ -293,7 +353,7 @@
 
     const hero = document.getElementById('heroSection');
     const dash = document.getElementById('fleetDashboardWrap');
-    const showTopChrome = viewName !== 'quiz';
+    const showTopChrome = viewName !== 'quiz' && viewName !== 'teacher';
     if (hero) hero.style.display = showTopChrome ? 'block' : 'none';
     if (dash) dash.style.display = showTopChrome ? 'block' : 'none';
 
@@ -311,6 +371,10 @@
       if (window.Wenyi8Passport && typeof window.Wenyi8Passport.renderPassportView === 'function') {
         window.Wenyi8Passport.renderPassportView();
       }
+    } else if (viewName === 'teacher') {
+      if (window.Wenyi8Teacher && typeof window.Wenyi8Teacher.openDashboard === 'function') {
+        window.Wenyi8Teacher.openDashboard();
+      }
     }
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -322,6 +386,14 @@
   };
 
   window.toggleUnlockMode = function () {
+    if (!requireUnlocked()) return;
+    const snap = window.Wenyi8Firebase?.getSnapshot();
+    if (snap && snap.role === 'student' && snap.classConfig &&
+        (snap.classConfig.unlockModeOverride === 'sequential' || snap.classConfig.unlockModeOverride === 'free')) {
+      const modeName = snap.classConfig.unlockModeOverride === 'sequential' ? '依序闖關模式' : '自由探索模式';
+      showToast(`🔒 老師已為本班設定統一採用「${modeName}」。`);
+      return;
+    }
     state.unlockMode = state.unlockMode === 'sequential' ? 'free' : 'sequential';
     persistState();
     updateHeaderAndDashboard();
@@ -334,6 +406,7 @@
   };
 
   window.continueChallenge = function () {
+    if (!requireUnlocked('闖關練習')) return;
     const nextU = findNextRecommendedUnit();
     if (nextU) openUnit(nextU.id);
   };
@@ -712,6 +785,7 @@
 
   // ---------------- 開啟單元測驗 / 錯題特訓工作區 ----------------
   window.openUnit = function (unitId, jumpToQIdx) {
+    if (!requireUnlocked('單元測驗')) return;
     const u = UNITS.find(item => item.id === unitId);
     if (!u) return;
 
@@ -797,7 +871,7 @@
 
     const handoutBtn = document.getElementById('qzHandoutBtn');
     if (handoutBtn) {
-      if (u.handout) {
+      if (u.handout && isPdfAllowedForCurrentUser()) {
         handoutBtn.href = u.handout;
         handoutBtn.style.display = 'inline-flex';
       } else {
@@ -1231,8 +1305,11 @@
         }
         wrongItemsForCloud.push({
           unitId: originUnitId,
+          qIndex: originQIdx,
           title: isWrongDrill ? q._originUnitTitle : u.title,
           qNum: originQIdx + 1,
+          chosen: currentAnswers[qIdx] || '',
+          correctAnswer: q.answer,
           type: q.subCategory || q.category || u.genre
         });
       }
@@ -1716,6 +1793,11 @@
 
   // ---------------- 全套合訂本 Modal & 隨機抽籤 Modal ----------------
   window.openAnthologyModal = function () {
+    if (!requireUnlocked('全套詳解講義 PDF')) return;
+    if (!isPdfAllowedForCurrentUser()) {
+      showToast('🔒 老師目前暫未對本班開放下載全套詳解講義 PDF。');
+      return;
+    }
     const grid = document.getElementById('modalAnthologyGrid');
     if (grid) grid.innerHTML = buildAnthologyCardsHtml();
     document.getElementById('anthologyModal').classList.add('open');
@@ -1727,6 +1809,7 @@
   };
 
   window.openRandomPicker = function () {
+    if (!requireUnlocked('隨機抽單元啟航')) return;
     document.getElementById('pickerModal').classList.add('open');
     window.drawRandomUnit();
     refreshIcons();
@@ -1884,6 +1967,7 @@
     const favSet = new Set([...(state.favorites || []), ...(incoming.favorites || [])]);
     const favQSet = new Set([...(state.favQuestions || []), ...(incoming.favQuestions || [])]);
     const mergedWrong = { ...(incoming.wrongBook || {}), ...(state.wrongBook || {}) };
+    const mergedWrongStats = { ...(incoming.wrongStats || {}), ...(state.wrongStats || {}) };
 
     // 合併學習歷程（依時間戳去重並排序）
     const histMap = new Map();
@@ -1904,10 +1988,12 @@
         seatNo: curPf.seatNo || incPf.seatNo || '',
         studentName: curPf.studentName || incPf.studentName || ''
       },
+      lastCloudSync: incoming.lastCloudSync || state.lastCloudSync || '',
       records: mergedRecords,
       favorites: Array.from(favSet).map(Number).sort((x, y) => x - y),
       favQuestions: Array.from(favQSet),
       wrongBook: mergedWrong,
+      wrongStats: mergedWrongStats,
       history: mergedHistory
     };
     persistState();
@@ -1930,10 +2016,11 @@
     }
   }
 
-  // 對外暴露核心 API 給 passport.js
+  // 對外暴露核心 API 給 passport.js / firebase-service.js / teacher-dashboard.js
   window.Wenyi8Core = {
     getState: () => state,
     saveState: persistState,
+    setActiveAccountScope,
     getUnits: () => UNITS,
     getChapters: () => CHAPTERS,
     getStatsSummary,
@@ -1955,26 +2042,13 @@
     renderChapterTabs();
     renderMapContent();
 
-    // 支援網址參數直達指定視圖或單元（例：?view=passport 或 ?unit=36）
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const qUnit = Number(params.get('unit'));
-      const qView = params.get('view');
-      const qLayout = params.get('layout');
-      if (qUnit && UNITS.some(u => u.id === qUnit)) {
-        openUnit(qUnit);
-      } else if (qView && ['map', 'strategy', 'wrongbook', 'favorites', 'passport'].includes(qView)) {
-        switchView(qView);
-      } else if (qLayout && ['cards', 'matrix', 'genre'].includes(qLayout)) {
-        setMapLayout(qLayout);
-      }
-    } catch (e) {}
-
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         closeAnthologyModal();
         closePickerModal();
         closeImgLightbox();
+        window.Wenyi8Firebase?.closeJoinClassModal();
+        window.Wenyi8Teacher?.closeModal();
       }
     });
   });

@@ -1,0 +1,474 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Application: 文意新 8 課文意練功房 (Longmen Junior High School @lmjh.tp.edu.tw)
+// Auth: Firebase Authentication (Google Sign-In, verified @lmjh.tp.edu.tw only)
+// Bootstrap Primary Admin: oaoadna@lmjh.tp.edu.tw
+// Bootstrap Co-Teacher:    wafity@lmjh.tp.edu.tw
+//
+// Collection: /teachers/{email}
+// Document ID: Lowercase school email (e.g., oaoadna@lmjh.tp.edu.tw)
+// Fields:
+//   - email:   string (required, immutable, == doc ID, valid lowercase @lmjh.tp.edu.tw, 16..120 chars)
+//   - name:    string (required, 1..40 chars)
+//   - isAdmin: bool   (required; bootstrap admin 'oaoadna@lmjh.tp.edu.tw' must remain true)
+//   - addedBy: string (optional, 0..120 chars)
+//   - addedAt: string (required, 1..40 chars)
+//
+// Collection: /classes/{classId}
+// Document ID: classId (1..64 chars)
+// Fields:
+//   - name:               string (required, 1..40 chars)
+//   - inviteCode:         string (required, 4..20 chars, uppercase [A-Z0-9_-])
+//   - teacherEmail:       string (required, valid lowercase @lmjh.tp.edu.tw; immutable for non-admin teachers)
+//   - teacherName:        string (required, 1..40 chars)
+//   - allowPdf:           bool   (required)
+//   - unlockModeOverride: string (required, enum: 'student' | 'sequential' | 'free')
+//   - archived:           bool   (required)
+//   - createdAt:          string (required, immutable, 1..40 chars)
+//   - updatedAt:          string (required, 1..40 chars)
+//
+// Collection: /inviteCodes/{code}
+// Document ID: Uppercase invite code (e.g., 813-K4P9, 4..20 chars [A-Z0-9_-])
+// Fields:
+//   - code:         string (required, immutable, == doc ID)
+//   - classId:      string (required, 1..64 chars)
+//   - className:    string (required, 1..40 chars)
+//   - teacherEmail: string (required, valid lowercase @lmjh.tp.edu.tw)
+//   - teacherName:  string (required, 1..40 chars)
+//   - active:       bool   (required)
+//   - updatedAt:    string (required, 1..40 chars)
+//
+// Collection: /seatLocks/{lockId}
+// Document ID: {classId}_{seat2} where seat2 is zero-padded '01'..'40'
+// Fields:
+//   - classId:      string (required, 1..64 chars)
+//   - seatNumber:   int    (required, 1..40)
+//   - studentUid:   string (required, 1..128 chars; == request.auth.uid for student create)
+//   - studentEmail: string (required, valid lowercase @lmjh.tp.edu.tw; == auth email for student create)
+//   - studentName:  string (required, 1..40 chars)
+//   - claimedAt:    string (required, 1..40 chars)
+//
+// Collection: /students/{uid}
+// Document ID: Student Firebase Auth UID (1..128 chars)
+// Enrollment Fields (immutable to student after create; uid/email/joinedAt immutable to teachers):
+//   - uid:            string (required, immutable, == doc ID, 1..128 chars)
+//   - email:          string (required, immutable, valid lowercase @lmjh.tp.edu.tw)
+//   - studentName:    string (required, 1..40 chars)
+//   - classId:        string (required, 1..64 chars; must exist in /classes)
+//   - className:      string (required, 1..40 chars; matches /classes/{classId}.name on create)
+//   - seatNumber:     int    (required, 1..40)
+//   - joinedAt:       string (required, immutable, 1..40 chars)
+// Progress / Activity Fields (updatable by student owner or teacher):
+//   - lastActiveAt:   string (required, 1..40 chars)
+//   - clearedCount:   int    (optional on create, 0..39)
+//   - totalStars:     int    (optional on create, 0..117)
+//   - accuracy:       int|null (optional on create, null or int 0..100)
+//   - attemptedUnits: int    (optional on create, 0..39)
+//   - wrongCount:     int    (optional on create, 0..383)
+//   - rankTitle:      string (optional on create, 0..40 chars)
+//   - totalAttempts:  int    (optional on create, 0..10000)
+//   - records:        map    (optional on create, size <= 45)
+//   - wrongBook:      map    (optional on create, size <= 400)
+//   - wrongStats:     map    (optional on create, size <= 400)
+//   - favorites:      list   (optional on create, size <= 50)
+//   - favQuestions:   list   (optional on create, size <= 400)
+//   - history:        list   (optional on create, size <= 85)
+//   - settings:       map    (optional on create, size <= 20)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Authentication & Authorization Helpers
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    function isValidSchoolEmail(email) {
+      return email is string &&
+             email.size() >= 16 &&
+             email.size() <= 120 &&
+             email == email.lower() &&
+             email.matches('^[^@\\s/]+@lmjh\\.tp\\.edu\\.tw$');
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isSchoolUser() {
+      return isAuthenticated() &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             isValidSchoolEmail(request.auth.token.email.lower());
+    }
+
+    function isAdmin() {
+      return isSchoolUser() && (
+        authEmail() == 'oaoadna@lmjh.tp.edu.tw' ||
+        (exists(/databases/$(database)/documents/teachers/$(authEmail())) &&
+         get(/databases/$(database)/documents/teachers/$(authEmail())).data.get('isAdmin', false) == true)
+      );
+    }
+
+    function isTeacher() {
+      return isSchoolUser() && (
+        authEmail() in ['oaoadna@lmjh.tp.edu.tw', 'wafity@lmjh.tp.edu.tw'] ||
+        exists(/databases/$(database)/documents/teachers/$(authEmail()))
+      );
+    }
+
+    // ===============================================================
+    // Generic Schema & Field Validation Helpers
+    // ===============================================================
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+             val.size() >= minLen &&
+             val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             (data[field] is int &&
+              data[field] >= minVal &&
+              data[field] <= maxVal);
+    }
+
+    function isValidOptionalMap(data, field, maxSize) {
+      return !(field in data) ||
+             (data[field] is map &&
+              data[field].size() <= maxSize);
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+             (data[field] is list &&
+              data[field].size() <= maxSize);
+    }
+
+    function isValidInviteCodeString(code) {
+      return code is string &&
+             code.size() >= 4 &&
+             code.size() <= 20 &&
+             code == code.upper() &&
+             code.matches('^[A-Z0-9_-]+$');
+    }
+
+    function formatSeatLockId(classId, seatNumber) {
+      return classId + '_' + (seatNumber < 10 ? '0' + string(seatNumber) : string(seatNumber));
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidTeacher(data, email) {
+      return isValidSchoolEmail(email) &&
+             data.keys().hasOnly(['email', 'name', 'isAdmin', 'addedBy', 'addedAt']) &&
+             data.keys().hasAll(['email', 'name', 'isAdmin', 'addedAt']) &&
+             data.email == email &&
+             isValidString(data.name, 1, 40) &&
+             data.isAdmin is bool &&
+             isValidOptionalString(data, 'addedBy', 0, 120) &&
+             isValidString(data.addedAt, 1, 40) &&
+             // Bootstrap primary admin can never be demoted
+             (email != 'oaoadna@lmjh.tp.edu.tw' || data.isAdmin == true);
+    }
+
+    function isValidClass(data, classId) {
+      return isValidString(classId, 1, 64) &&
+             data.keys().hasOnly([
+               'name', 'inviteCode', 'teacherEmail', 'teacherName',
+               'allowPdf', 'unlockModeOverride', 'archived',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasAll([
+               'name', 'inviteCode', 'teacherEmail', 'teacherName',
+               'allowPdf', 'unlockModeOverride', 'archived',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.name, 1, 40) &&
+             isValidInviteCodeString(data.inviteCode) &&
+             isValidSchoolEmail(data.teacherEmail) &&
+             isValidString(data.teacherName, 1, 40) &&
+             data.allowPdf is bool &&
+             data.unlockModeOverride in ['student', 'sequential', 'free'] &&
+             data.archived is bool &&
+             isValidString(data.createdAt, 1, 40) &&
+             isValidString(data.updatedAt, 1, 40);
+    }
+
+    function isValidInviteCode(data, code) {
+      return isValidInviteCodeString(code) &&
+             data.keys().hasOnly([
+               'code', 'classId', 'className', 'teacherEmail',
+               'teacherName', 'active', 'updatedAt'
+             ]) &&
+             data.keys().hasAll([
+               'code', 'classId', 'className', 'teacherEmail',
+               'teacherName', 'active', 'updatedAt'
+             ]) &&
+             data.code == code &&
+             isValidString(data.classId, 1, 64) &&
+             isValidString(data.className, 1, 40) &&
+             isValidSchoolEmail(data.teacherEmail) &&
+             isValidString(data.teacherName, 1, 40) &&
+             data.active is bool &&
+             isValidString(data.updatedAt, 1, 40);
+    }
+
+    function isValidSeatLock(data, lockId) {
+      return data.keys().hasOnly([
+               'classId', 'seatNumber', 'studentUid',
+               'studentEmail', 'studentName', 'claimedAt'
+             ]) &&
+             data.keys().hasAll([
+               'classId', 'seatNumber', 'studentUid',
+               'studentEmail', 'studentName', 'claimedAt'
+             ]) &&
+             isValidString(data.classId, 1, 64) &&
+             data.seatNumber is int &&
+             data.seatNumber >= 1 &&
+             data.seatNumber <= 40 &&
+             lockId == formatSeatLockId(data.classId, data.seatNumber) &&
+             isValidString(data.studentUid, 1, 128) &&
+             isValidSchoolEmail(data.studentEmail) &&
+             isValidString(data.studentName, 1, 40) &&
+             isValidString(data.claimedAt, 1, 40);
+    }
+
+    function isValidStudent(data, uid) {
+      return isValidString(uid, 1, 128) &&
+             data.keys().hasOnly([
+               'uid', 'email', 'studentName', 'classId', 'className',
+               'seatNumber', 'joinedAt', 'lastActiveAt',
+               'clearedCount', 'totalStars', 'accuracy', 'attemptedUnits',
+               'wrongCount', 'rankTitle', 'totalAttempts',
+               'records', 'wrongBook', 'wrongStats',
+               'favorites', 'favQuestions', 'history', 'settings'
+             ]) &&
+             data.keys().hasAll([
+               'uid', 'email', 'studentName', 'classId', 'className',
+               'seatNumber', 'joinedAt', 'lastActiveAt'
+             ]) &&
+             data.uid == uid &&
+             isValidSchoolEmail(data.email) &&
+             isValidString(data.studentName, 1, 40) &&
+             isValidString(data.classId, 1, 64) &&
+             isValidString(data.className, 1, 40) &&
+             data.seatNumber is int &&
+             data.seatNumber >= 1 &&
+             data.seatNumber <= 40 &&
+             isValidString(data.joinedAt, 1, 40) &&
+             isValidString(data.lastActiveAt, 1, 40) &&
+             isValidOptionalInt(data, 'clearedCount', 0, 39) &&
+             isValidOptionalInt(data, 'totalStars', 0, 117) &&
+             (!('accuracy' in data) ||
+              data.accuracy == null ||
+              (data.accuracy is int && data.accuracy >= 0 && data.accuracy <= 100)) &&
+             isValidOptionalInt(data, 'attemptedUnits', 0, 39) &&
+             isValidOptionalInt(data, 'wrongCount', 0, 383) &&
+             isValidOptionalString(data, 'rankTitle', 0, 40) &&
+             isValidOptionalInt(data, 'totalAttempts', 0, 10000) &&
+             isValidOptionalMap(data, 'records', 45) &&
+             isValidOptionalMap(data, 'wrongBook', 400) &&
+             isValidOptionalMap(data, 'wrongStats', 400) &&
+             isValidOptionalList(data, 'favorites', 50) &&
+             isValidOptionalList(data, 'favQuestions', 400) &&
+             isValidOptionalList(data, 'history', 85) &&
+             isValidOptionalMap(data, 'settings', 20);
+    }
+
+    function isStudentProgressOnlyUpdate() {
+      return areImmutableFieldsUnchanged([
+               'uid', 'email', 'studentName', 'classId',
+               'className', 'seatNumber', 'joinedAt'
+             ]) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'lastActiveAt', 'clearedCount', 'totalStars', 'accuracy',
+               'attemptedUnits', 'wrongCount', 'rankTitle', 'totalAttempts',
+               'records', 'wrongBook', 'wrongStats', 'favorites',
+               'favQuestions', 'history', 'settings'
+             ]) &&
+             // Prevent students from stripping previously stored progress fields
+             request.resource.data.keys().hasAll(resource.data.keys());
+    }
+
+    function isActiveClassMatchingName(classId, className) {
+      let classRef = /databases/$(database)/documents/classes/$(classId);
+      return exists(classRef) &&
+             get(classRef).data.name == className &&
+             get(classRef).data.get('archived', false) == false;
+    }
+
+    function hasMatchingSeatLockAfter(data) {
+      let expectedLockId = formatSeatLockId(data.classId, data.seatNumber);
+      let lockRef = /databases/$(database)/documents/seatLocks/$(expectedLockId);
+      return existsAfter(lockRef) &&
+             getAfter(lockRef).data.studentUid == request.auth.uid &&
+             getAfter(lockRef).data.classId == data.classId &&
+             getAfter(lockRef).data.seatNumber == data.seatNumber;
+    }
+
+    function hasMatchingStudentDocAfter(data) {
+      let studentRef = /databases/$(database)/documents/students/$(request.auth.uid);
+      return existsAfter(studentRef) &&
+             getAfter(studentRef).data.uid == request.auth.uid &&
+             getAfter(studentRef).data.classId == data.classId &&
+             getAfter(studentRef).data.seatNumber == data.seatNumber;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Teachers Roster & Role Registry
+    match /teachers/{email} {
+      allow get: if isSchoolUser() && (authEmail() == email || isTeacher());
+      allow list: if isTeacher();
+      allow create: if isAdmin() && isValidTeacher(request.resource.data, email);
+      allow update: if isAdmin() &&
+                       isValidTeacher(request.resource.data, email) &&
+                       areImmutableFieldsUnchanged(['email']);
+      allow delete: if isAdmin() &&
+                       email != 'oaoadna@lmjh.tp.edu.tw' &&
+                       email != authEmail();
+    }
+
+    // 2. Classes & Per-Class Settings
+    match /classes/{classId} {
+      allow get: if isTeacher() || (
+        isSchoolUser() &&
+        exists(/databases/$(database)/documents/students/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/students/$(request.auth.uid)).data.classId == classId
+      );
+      allow list: if isTeacher();
+      allow create: if isTeacher() &&
+                       isValidClass(request.resource.data, classId) &&
+                       (isAdmin() || request.resource.data.teacherEmail == authEmail());
+      allow update: if isTeacher() &&
+                       isValidClass(request.resource.data, classId) &&
+                       areImmutableFieldsUnchanged(['createdAt']) &&
+                       // Prevent non-admin teachers from reassigning class ownership to hijack delete rights
+                       (isAdmin() || areImmutableFieldsUnchanged(['teacherEmail']));
+      allow delete: if isAdmin() ||
+                       (isTeacher() && resource.data.teacherEmail == authEmail());
+    }
+
+    // 3. Class Invite Codes (Point lookup by exact code for students; full management for teachers)
+    match /inviteCodes/{code} {
+      allow get: if isSchoolUser();
+      allow list: if isTeacher();
+      allow create: if isTeacher() && isValidInviteCode(request.resource.data, code);
+      allow update: if isTeacher() &&
+                       isValidInviteCode(request.resource.data, code) &&
+                       areImmutableFieldsUnchanged(['code']);
+      allow delete: if isTeacher();
+    }
+
+    // 4. Seat Locks (Atomic seat reservation during class enrollment)
+    match /seatLocks/{lockId} {
+      allow get: if isSchoolUser();
+      allow list: if isTeacher();
+      allow create: if isValidSeatLock(request.resource.data, lockId) && (
+        isTeacher() || (
+          isSchoolUser() &&
+          request.resource.data.studentUid == request.auth.uid &&
+          request.resource.data.studentEmail == authEmail() &&
+          exists(/databases/$(database)/documents/classes/$(request.resource.data.classId)) &&
+          get(/databases/$(database)/documents/classes/$(request.resource.data.classId)).data.get('archived', false) == false &&
+          !exists(/databases/$(database)/documents/students/$(request.auth.uid)) &&
+          // Prevent seat-squatting DoS: student must atomically create their matching /students/{uid} doc
+          hasMatchingStudentDocAfter(request.resource.data)
+        )
+      );
+      allow update: if isTeacher() && isValidSeatLock(request.resource.data, lockId);
+      allow delete: if isTeacher();
+    }
+
+    // 5. Student Profiles & Practice Progress
+    match /students/{uid} {
+      allow get: if isTeacher() || (isSchoolUser() && isOwner(uid));
+      allow list: if isTeacher();
+      allow create: if isSchoolUser() &&
+                       isOwner(uid) &&
+                       uidUnchanged() &&
+                       isValidStudent(request.resource.data, uid) &&
+                       request.resource.data.email == authEmail() &&
+                       isActiveClassMatchingName(request.resource.data.classId, request.resource.data.className) &&
+                       hasMatchingSeatLockAfter(request.resource.data);
+      allow update: if (
+        // Student owner updating own progress/activity only (evaluated first to avoid teacher lookup on routine syncs)
+        isSchoolUser() &&
+        isOwner(uid) &&
+        isDocOwner() &&
+        uidNotModified() &&
+        isValidStudent(request.resource.data, uid) &&
+        isStudentProgressOnlyUpdate()
+      ) || (
+        // Teacher updating roster/enrollment or student progress
+        isTeacher() &&
+        uidNotModified() &&
+        isValidStudent(request.resource.data, uid) &&
+        areImmutableFieldsUnchanged(['uid', 'email', 'joinedAt']) &&
+        (request.resource.data.classId == resource.data.classId ||
+         exists(/databases/$(database)/documents/classes/$(request.resource.data.classId)))
+      );
+      allow delete: if isTeacher();
+    }
+
+    // ===============================================================
+    // Default Deny All Other Paths
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

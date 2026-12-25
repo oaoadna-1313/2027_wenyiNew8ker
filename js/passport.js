@@ -8,16 +8,20 @@
     return window.Wenyi8Core;
   }
 
+  function fb() {
+    return window.Wenyi8Firebase;
+  }
+
   function cloudCfg() {
-    return window.WENYI8_CLOUD_CONFIG || {
-      gasUrl: '',
+    return window.WENYI8_FIREBASE_CONFIG || window.WENYI8_CLOUD_CONFIG || {
       autoSyncOnSubmit: true,
       orgLabel: '學思軒・航向偉大的國文航道・國中會考文意素養特訓'
     };
   }
 
-  function hasGasConfigured() {
-    return !!(cloudCfg().gasUrl && String(cloudCfg().gasUrl).trim().startsWith('https://'));
+  function isFirebaseOnline() {
+    const snap = fb() && fb().getSnapshot ? fb().getSnapshot() : null;
+    return !!(snap && snap.isConfigReady && !snap.isFileProtocol && snap.unlocked);
   }
 
   function formatDateTime(ts) {
@@ -69,12 +73,29 @@
   function fillProfileInputs() {
     const st = core().getState();
     const pf = st.profile || {};
+    const snap = fb() && fb().getSnapshot ? fb().getSnapshot() : null;
+    const isVerifiedStudent = !!(snap && snap.role === 'student' && snap.enrollment);
+
     const cEl = document.getElementById('inputClassName');
     const sEl = document.getElementById('inputSeatNo');
     const nEl = document.getElementById('inputStudentName');
-    if (cEl) cEl.value = pf.className || '';
-    if (sEl) sEl.value = pf.seatNo || '';
-    if (nEl) nEl.value = pf.studentName || '';
+    const saveBtn = document.getElementById('btnSaveProfile');
+
+    if (cEl) {
+      cEl.value = isVerifiedStudent ? snap.enrollment.className : (pf.className || '');
+      cEl.readOnly = isVerifiedStudent;
+    }
+    if (sEl) {
+      sEl.value = isVerifiedStudent ? fb().pad2(snap.enrollment.seatNumber) : (pf.seatNo || '');
+      sEl.readOnly = isVerifiedStudent;
+    }
+    if (nEl) {
+      nEl.value = isVerifiedStudent ? snap.enrollment.studentName : (pf.studentName || '');
+      nEl.readOnly = isVerifiedStudent;
+    }
+    if (saveBtn) {
+      saveBtn.style.display = isVerifiedStudent ? 'none' : 'inline-flex';
+    }
   }
 
   window.saveStudentProfile = function () {
@@ -670,7 +691,7 @@
     }
   };
 
-  // ---------------- 六、Google 試算表 GAS 雲端同步 ----------------
+  // ---------------- 六、Firebase Firestore 即時雲端同步 ----------------
   function setCloudDotState(mode) {
     const dot = document.getElementById('navCloudDot');
     if (!dot) return;
@@ -685,12 +706,12 @@
     const btnLoad = document.getElementById('btnCloudLoad');
     const btnSync = document.getElementById('btnCloudSync');
     const st = core() ? core().getState() : {};
-    const configured = hasGasConfigured();
+    const snap = fb() && fb().getSnapshot ? fb().getSnapshot() : null;
 
-    if (configured) {
+    if (snap && snap.role === 'student' && snap.enrollment) {
       setCloudDotState('online');
       if (badge) {
-        badge.textContent = '☁️ 雲端同步已啟用';
+        badge.textContent = '☁️ Firebase 即時同步';
         badge.className = 'tag-pill diff-1';
       }
       if (btnLoad) btnLoad.disabled = false;
@@ -699,137 +720,52 @@
         box.className = 'cloud-status-box connected';
         const syncNote = st.lastCloudSync
           ? `最近雲端同步時間：<strong>${st.lastCloudSync}</strong>`
-          : '填妥班級、座號、姓名後，每次交卷將自動同步至老師的 Google 試算表，換裝置也能按「從雲端載入接關」自動延續！';
-        box.innerHTML = `✅ <strong>已連結 Google 試算表雲端同步</strong><br>${syncNote}`;
+          : '每次交卷後會自動即時寫入 Firebase 雲端資料庫，換平板或回家登入同一個學校帳號即可自動接關！';
+        box.innerHTML = `✅ <strong>已驗證龍門國中帳號：${snap.enrollment.email}</strong>（${snap.enrollment.className} ${fb().pad2(snap.enrollment.seatNumber)}號 ${snap.enrollment.studentName}）<br>${syncNote}`;
+      }
+    } else if (snap && snap.role === 'teacher' && snap.teacher) {
+      setCloudDotState('online');
+      if (badge) {
+        badge.textContent = snap.teacher.isAdmin ? '👑 主管理者教師' : '👩‍🏫 教師帳號';
+        badge.className = 'tag-pill diff-1';
+      }
+      if (btnLoad) btnLoad.disabled = true;
+      if (btnSync) btnSync.disabled = true;
+      if (box) {
+        box.className = 'cloud-status-box connected';
+        box.innerHTML = `👩‍🏫 <strong>已登入教師白名單：${snap.teacher.email}</strong><br>可點選上方「教師後台」查看各班闖關總覽、班級易錯題排行、邀請碼與班級名單；下方證書欄位可自由試填預覽效果。`;
       }
     } else {
       setCloudDotState('offline');
       if (badge) {
-        badge.textContent = '💾 本機離線模式';
+        badge.textContent = '🔒 尚未登入';
         badge.className = 'tag-pill idiom';
       }
       if (btnLoad) btnLoad.disabled = true;
       if (btnSync) btnSync.disabled = true;
       if (box) {
         box.className = 'cloud-status-box offline';
-        box.innerHTML = `💡 <strong>目前為本機離線模式</strong>：所有作答進度、學習歷程與錯題本皆自動保存於本機，並可使用「進度通行碼」、「戰績證書圖卡」與「CSV 成績明細」。<br>（老師若要啟用全班 Google 試算表雲端自動同步，請依 <code>gas/gas-cloud-setup-guide.md</code> 將部署網址貼入 <code>data/cloud-config.js</code>。）`;
+        box.innerHTML = `💡 請使用龍門國中 Google 帳號登入並加入班級，即可啟用 Firebase 即時雲端同步。`;
       }
     }
-  }
-
-  async function postToGas(payload) {
-    const url = String(cloudCfg().gasUrl || '').trim();
-    if (!url) throw new Error('尚未設定 GAS 雲端網址');
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) throw new Error(`伺服器回應異常 (${res.status})`);
-    return await res.json();
-  }
-
-  function buildSummaryPayload() {
-    const stats = core().getStatsSummary();
-    const units = core().getUnits();
-    const chCleared = [];
-    for (let c = 1; c <= 9; c++) {
-      chCleared.push(units.filter(u => u.ch === c && core().isCleared(u.id)).length);
-    }
-    return {
-      rankTitle: stats.currentRank.title,
-      cleared: stats.cleared,
-      totalStars: stats.totalStars,
-      accuracy: stats.accuracy === null ? 0 : stats.accuracy,
-      chCleared
-    };
   }
 
   window.cloudLoadProgress = async function () {
-    if (!hasGasConfigured()) return core().showToast('尚未設定 Google 試算表雲端網址。');
-    const pf = ensureProfileOrPrompt();
-    if (!pf) return;
-    if (!pf.className) {
-      core().showToast('請同時填寫「班級」與「姓名」，才能精準查詢雲端紀錄！');
-      document.getElementById('inputClassName')?.focus();
-      return;
-    }
-
-    setCloudDotState('syncing');
-    core().showToast('☁️ 正在從雲端查詢你的學習紀錄...');
-    try {
-      const data = await postToGas({ action: 'load', profile: pf });
-      if (!data.ok) throw new Error(data.error || '查詢失敗');
-      if (data.found && data.state) {
-        core().mergeExternalState(data.state, 'merge');
-        const st = core().getState();
-        st.lastCloudSync = data.updatedAt || formatDateTime();
-        core().saveState();
-        renderPassportView();
-        core().showToast(`✅ 成功載入雲端進度！（更新於 ${st.lastCloudSync}）`);
-      } else {
-        core().showToast('☁️ 雲端尚無此同學紀錄，你現在可以點「立即同步雲端」建立存檔！');
-      }
-      setCloudDotState('online');
-    } catch (err) {
-      setCloudDotState('online');
-      core().showToast('❌ 雲端讀取失敗：' + (err.message || '請檢查網路與 GAS 權限'));
-    }
+    if (!isFirebaseOnline()) return core().showToast('請先登入龍門國中帳號並加入班級。');
+    await fb().reloadStudentFromCloud();
   };
 
   window.cloudSyncNow = async function (attemptInfo, silent) {
-    if (!hasGasConfigured()) {
-      if (!silent) core().showToast('尚未設定 Google 試算表雲端網址。');
+    if (!isFirebaseOnline()) {
+      if (!silent) core().showToast('請先登入龍門國中帳號並加入班級。');
       return;
     }
-    const st = core().getState();
-    if (!silent) {
-      const pfInput = readProfileInputs();
-      if (pfInput.studentName) {
-        st.profile = pfInput;
-        core().saveState();
-      }
-    }
-    const pf = st.profile || {};
-    if (!pf.className || !pf.studentName) {
-      if (!silent) core().showToast('✏️ 請先填寫「班級」與「姓名」再進行雲端同步！');
-      return;
-    }
-
-    setCloudDotState('syncing');
-    if (!silent) core().showToast('☁️ 正在同步進度至 Google 試算表...');
-    try {
-      const data = await postToGas({
-        action: 'sync',
-        profile: pf,
-        state: st,
-        summary: buildSummaryPayload(),
-        attempt: attemptInfo || null
-      });
-      if (!data.ok) throw new Error(data.error || '同步失敗');
-      if (data.state) core().mergeExternalState(data.state, 'merge');
-      const latestSt = core().getState();
-      latestSt.lastCloudSync = data.updatedAt || formatDateTime();
-      core().saveState();
-      setCloudDotState('online');
-
-      if (silent) {
-        core().showToast('☁️ 本次成績已自動同步至雲端試算表！');
-      } else {
-        renderPassportView();
-        core().showToast(`✅ 雲端同步成功！（${latestSt.lastCloudSync}）`);
-      }
-    } catch (err) {
-      setCloudDotState('online');
-      if (!silent) core().showToast('❌ 雲端同步失敗：' + (err.message || '請確認 GAS 部署網址與網路'));
-    }
+    await fb().syncStudentProgress(attemptInfo || null, !!silent);
   };
 
   function autoSyncAfterSubmit(attemptInfo) {
-    if (!hasGasConfigured() || !cloudCfg().autoSyncOnSubmit) return;
-    const pf = (core().getState().profile) || {};
-    if (!pf.className || !pf.studentName) return;
-    window.cloudSyncNow(attemptInfo, true);
+    if (!isFirebaseOnline() || !cloudCfg().autoSyncOnSubmit) return;
+    fb().syncStudentProgress(attemptInfo || null, true);
   }
 
   // ---------------- 渲染完整學習護照視圖 ----------------

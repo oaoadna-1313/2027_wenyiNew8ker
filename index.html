@@ -17,12 +17,12 @@
   <!-- 全站樣式表 -->
   <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body class="app-locked">
 
   <!-- ==================== 頂部品牌導覽列 ==================== -->
   <header>
     <div class="nav-container">
-      <a href="#top" class="brand-link" onclick="event.preventDefault(); switchView('map');" title="回到闖關地圖首頁">
+      <a href="#top" class="brand-link" onclick="event.preventDefault(); if (window.Wenyi8Firebase && window.Wenyi8Firebase.isUnlocked()) switchView('map'); else window.scrollTo({top:0,behavior:'smooth'});" title="回到文意練功房首頁">
         <img src="assets/logo-guowen-voyage.png" alt="航向偉大的國文航道 LOGO" class="brand-logo-thumb">
         <div class="brand-text-group">
           <div class="brand-title-row">
@@ -33,7 +33,23 @@
         </div>
       </a>
 
-      <nav class="nav-menu" aria-label="主要導覽">
+      <!-- 未解鎖前導覽列：聚焦學校帳號登入 / 邀請碼入班 -->
+      <div class="nav-locked-group" id="navLockedGroup">
+        <button class="nav-login-btn" id="btnNavSchoolLogin" onclick="Wenyi8Firebase.signIn()">
+          <i data-lucide="log-in"></i> <span>龍門國中帳號登入</span>
+        </button>
+        <div class="nav-pending-wrap" id="navPendingWrap" style="display:none;">
+          <button class="nav-login-btn" onclick="Wenyi8Firebase.openJoinClassModal()">
+            <i data-lucide="key-round"></i> <span>輸入邀請碼入班</span>
+          </button>
+          <button class="nav-logout-btn" onclick="Wenyi8Firebase.signOut()" title="切換學校帳號">
+            <i data-lucide="log-out"></i> <span>登出</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 解鎖後完整功能導覽列 -->
+      <nav class="nav-menu" id="navUnlockedGroup" aria-label="主要導覽" style="display:none;">
         <button class="nav-btn active" id="nav-map" onclick="switchView('map')">
           <i data-lucide="map"></i> <span>闖關地圖</span>
         </button>
@@ -48,14 +64,21 @@
           <i data-lucide="star"></i> <span>收藏</span>
           <span class="nav-badge" id="navFavCount">0</span>
         </button>
-        <button class="nav-btn passport-nav-btn" id="nav-passport" onclick="switchView('passport')" title="學生身分、八大能力診斷、學習歷程、戰績證書圖卡、CSV成績單、通行碼與雲端同步">
+        <button class="nav-btn passport-nav-btn" id="nav-passport" onclick="switchView('passport')" title="學生身分、八大能力診斷、學習歷程、戰績證書圖卡、CSV成績單與 Firebase 雲端同步">
           <span class="cloud-dot" id="navCloudDot"></span>
           <i data-lucide="id-card"></i>
           <span id="navProfileLabel">護照／成績單</span>
         </button>
+        <button class="nav-btn teacher-nav-btn" id="nav-teacher" onclick="switchView('teacher')" style="display:none;" title="教師監控後台：班級進度、易錯題排行、邀請碼與名單管理">
+          <i data-lucide="graduation-cap"></i> <span>教師後台</span>
+        </button>
         <button class="mode-toggle-btn" id="btnModeToggle" onclick="toggleUnlockMode()" title="切換依序闖關或自由探索模式">
           <i data-lucide="lock"></i>
           <span id="modeToggleText">依序闖關</span>
+        </button>
+        <div class="nav-user-chip" id="navUserChip"></div>
+        <button class="nav-logout-btn" onclick="Wenyi8Firebase.signOut()" title="登出並切換帳號">
+          <i data-lucide="log-out"></i>
         </button>
       </nav>
     </div>
@@ -82,7 +105,36 @@
             <i data-lucide="ship" style="width:18px;height:18px;color:#fbbf24;flex-shrink:0;"></i>
             <span>「你不一定要很厲害才能開始，你要開始才能很厲害！」</span>
           </div>
-          <div class="hero-actions">
+
+          <!-- 做法 A：未登入／未入班時聚焦為「龍門國中帳號登入啟航」主按鈕 -->
+          <div class="hero-locked-wrap" id="heroLockedActions">
+            <div class="hero-actions" style="margin-bottom:0.75rem;">
+              <button class="btn-hero login-gold" id="btnHeroSchoolLogin" onclick="Wenyi8Firebase.signIn()">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" style="flex-shrink:0;">
+                  <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+                  <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                </svg>
+                <span>使用龍門國中帳號登入啟航（@lmjh.tp.edu.tw）</span>
+              </button>
+              <button class="btn-hero primary" id="btnHeroJoinClass" onclick="Wenyi8Firebase.openJoinClassModal()" style="display:none;">
+                <i data-lucide="key-round" style="width:19px;height:19px;"></i>
+                <span>輸入班級邀請碼・立即解鎖 39 關航道</span>
+              </button>
+              <button class="btn-hero secondary" id="btnHeroSwitchAccount" onclick="Wenyi8Firebase.signOut()" style="display:none;">
+                <i data-lucide="log-out" style="width:17px;height:17px;"></i>
+                <span>切換學校帳號</span>
+              </button>
+            </div>
+            <div class="hero-locked-hint" id="heroLockedHint">
+              🔒 僅限龍門國中師生（<code>@lmjh.tp.edu.tw</code>）登入使用・學生加入班級後即解鎖全站 39 關、三色螢光筆詳解與雲端護照
+            </div>
+            <div class="hero-auth-alert" id="heroAuthAlert" style="display:none;"></div>
+          </div>
+
+          <!-- 已解鎖：恢復原本完整三顆行動按鈕 -->
+          <div class="hero-actions" id="heroUnlockedActions" style="display:none;">
             <button class="btn-hero primary" onclick="continueChallenge()">
               <i data-lucide="compass" style="width:19px;height:19px;"></i>
               <span id="heroStartLabel">立即展開文意航程</span>
@@ -91,7 +143,7 @@
               <i data-lucide="shuffle" style="width:17px;height:17px;"></i>
               隨機抽一單元啟航
             </button>
-            <button class="btn-hero secondary" onclick="openAnthologyModal()">
+            <button class="btn-hero secondary" id="btnHeroAnthologyPdf" onclick="openAnthologyModal()">
               <i data-lucide="book-open" style="width:17px;height:17px;"></i>
               全套詳解講義 PDF
             </button>
@@ -125,6 +177,35 @@
     <svg class="hero-wave-bottom" viewBox="0 0 1440 54" preserveAspectRatio="none" aria-hidden="true">
       <path fill="#faf8f3" d="M0,26 C240,56 480,2 720,26 C960,50 1200,8 1440,28 L1440,54 L0,54 Z"></path>
     </svg>
+  </section>
+
+  <!-- ==================== 未解鎖前：三步驟啟航說明區（做法 A 門面延伸） ==================== -->
+  <section class="landing-gate-section" id="landingGateSection" aria-label="入班啟航三步驟">
+    <div class="landing-gate-container">
+      <div class="landing-gate-grid">
+        <div class="gate-step-card">
+          <div class="gate-step-num serif">01</div>
+          <div>
+            <h3 class="serif">以學校 Google 帳號登入</h3>
+            <p>點擊上方按鈕選擇龍門國中信箱（<code>@lmjh.tp.edu.tw</code>），無需另設密碼；老師帳號依白名單自動開通教學監控後台。</p>
+          </div>
+        </div>
+        <div class="gate-step-card">
+          <div class="gate-step-num serif">02</div>
+          <div>
+            <h3 class="serif">輸入班級邀請碼與座號</h3>
+            <p>輸入國文老師公布的 8 碼班級邀請碼，登記你的座號（女 01～20、男 21～40）與真實姓名，完成一次綁定即可永久暢行。</p>
+          </div>
+        </div>
+        <div class="gate-step-card">
+          <div class="gate-step-num serif">03</div>
+          <div>
+            <h3 class="serif">解鎖全書 39 關與雲端護照</h3>
+            <p>完整開啟 8 大核心解題專題、383 題三色螢光筆詳解、個人智慧錯題本，跨平板／手機自動即時同步學習紀錄！</p>
+          </div>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- ==================== 主內容區 ==================== -->
@@ -521,34 +602,34 @@
         <!-- 左欄：學生資料 + 八大能力診斷 + 學習歷程時間軸 + 進度通行碼 -->
         <div class="passport-col">
 
-          <!-- 卡片 1：學生基本資料與 Google 試算表雲端同步 -->
+          <!-- 卡片 1：學生基本資料與 Firebase 雲端即時同步 -->
           <div class="passport-card">
             <div class="passport-card-head">
               <div class="passport-card-title serif">
                 <i data-lucide="user-check" style="width:20px;height:20px;"></i>
-                一、學生資料與雲端自動同步（GAS）
+                一、龍門國中帳號與 Firebase 雲端即時同步
               </div>
-              <span class="tag-pill" id="cloudModeBadge">本機模式</span>
+              <span class="tag-pill" id="cloudModeBadge">Firebase 雲端同步</span>
             </div>
 
             <div class="profile-form-grid">
               <div class="form-field">
                 <label for="inputClassName">班級</label>
-                <input type="text" id="inputClassName" placeholder="例如：801" maxlength="16">
+                <input type="text" id="inputClassName" placeholder="已入班自動帶入" maxlength="16">
               </div>
               <div class="form-field">
                 <label for="inputSeatNo">座號</label>
-                <input type="text" id="inputSeatNo" placeholder="例如：05" maxlength="8">
+                <input type="text" id="inputSeatNo" placeholder="01~40" maxlength="8">
               </div>
               <div class="form-field">
                 <label for="inputStudentName">姓名</label>
-                <input type="text" id="inputStudentName" placeholder="例如：王小明" maxlength="16">
+                <input type="text" id="inputStudentName" placeholder="真實姓名" maxlength="16">
               </div>
             </div>
 
             <div class="passport-btn-row">
-              <button class="p-btn primary" onclick="saveStudentProfile()">
-                <i data-lucide="save" style="width:15px;height:15px;"></i> 儲存身分並更新證書
+              <button class="p-btn primary" id="btnSaveProfile" onclick="saveStudentProfile()">
+                <i data-lucide="save" style="width:15px;height:15px;"></i> 更新證書署名
               </button>
               <button class="p-btn blue" id="btnCloudLoad" onclick="cloudLoadProgress()">
                 <i data-lucide="cloud-download" style="width:15px;height:15px;"></i> 從雲端載入接關
@@ -559,7 +640,7 @@
             </div>
 
             <div class="cloud-status-box offline" id="cloudStatusBox">
-              正在檢查雲端連線設定...
+              正在檢查 Firebase 雲端連線狀態...
             </div>
           </div>
 
@@ -659,7 +740,73 @@
       </div>
     </section>
 
+    <!-- ==================== 視圖七：教師監控與班級管理後台（僅教師白名單可見） ==================== -->
+    <section id="view-teacher" class="view-panel">
+      <div id="teacherDashboardRoot"></div>
+    </section>
+
   </main>
+
+  <!-- ==================== 學生加入班級（邀請碼＋座號防呆）Modal ==================== -->
+  <div class="modal-backdrop" id="joinClassModal" role="dialog" aria-modal="true" aria-labelledby="joinClassModalTitle">
+    <div class="modal-dialog compact">
+      <div class="modal-header">
+        <h3 class="serif" id="joinClassModalTitle">
+          <i data-lucide="key-round" style="width:20px;height:20px;color:#fef08a;"></i>
+          輸入班級邀請碼・解鎖文意練功房
+        </h3>
+        <button class="modal-close-btn" onclick="Wenyi8Firebase.closeJoinClassModal()" aria-label="關閉視窗">
+          <i data-lucide="x" style="width:18px;height:18px;"></i>
+        </button>
+      </div>
+      <form id="joinClassForm">
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:0.9rem;">
+          <div class="join-account-strip">
+            <span>已登入龍門國中帳號：</span>
+            <strong id="joinModalEmail"></strong>
+          </div>
+          <div id="joinModalError" class="join-error-box" style="display:none;"></div>
+          <div class="form-field">
+            <label for="joinInviteCodeInput">班級邀請碼（向國文老師取得）*</label>
+            <input type="text" id="joinInviteCodeInput" placeholder="例如：813-K4P9" required autocomplete="off"
+                   style="text-transform:uppercase;font-family:ui-monospace,monospace;font-size:1.05rem;letter-spacing:0.08em;">
+          </div>
+          <div class="join-two-col">
+            <div class="form-field">
+              <label for="joinSeatSelect">你的座號（01～40）*</label>
+              <select id="joinSeatSelect" class="wb-select" style="width:100%;" required></select>
+              <span style="font-size:0.75rem;color:var(--gray);margin-top:2px;">女生 01～20 號、男生 21～40 號</span>
+            </div>
+            <div class="form-field">
+              <label for="joinStudentNameInput">真實姓名 *</label>
+              <input type="text" id="joinStudentNameInput" placeholder="例如：黃于珊" required maxlength="40">
+              <span style="font-size:0.75rem;color:var(--gray);margin-top:2px;">顯示於老師成績總表與戰績證書</span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="p-btn outline" onclick="Wenyi8Firebase.signOut()">切換帳號</button>
+          <button type="submit" class="p-btn primary" id="btnJoinClassSubmit">
+            <i data-lucide="key-round" style="width:16px;height:16px;"></i> 驗證邀請碼並解鎖網站
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 教師後台操作通用 Modal ==================== -->
+  <div class="modal-backdrop" id="teacherActionModal" role="dialog" aria-modal="true" onclick="if(event.target===this) Wenyi8Teacher.closeModal()">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="serif" id="teacherModalTitle">教師後台</h3>
+        <button class="modal-close-btn" onclick="Wenyi8Teacher.closeModal()" aria-label="關閉視窗">
+          <i data-lucide="x" style="width:18px;height:18px;"></i>
+        </button>
+      </div>
+      <div class="modal-body" id="teacherModalBody"></div>
+      <div class="modal-footer" id="teacherModalFooter"></div>
+    </div>
+  </div>
 
   <!-- ==================== 全套詳解講義合訂本 Modal ==================== -->
   <div class="modal-backdrop" id="anthologyModal" role="dialog" aria-modal="true" aria-labelledby="anthologyModalTitle">
@@ -759,8 +906,13 @@
   </button>
   <div class="toast" id="toastBox"></div>
 
-  <!-- ==================== 載入全書題庫與主程式 ==================== -->
-  <script src="data/cloud-config.js"></script>
+  <!-- ==================== Firebase Web SDK v10 (Compat CDN) ==================== -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
+  <!-- ==================== 載入設定檔、全書題庫與主程式 ==================== -->
+  <script src="data/firebase-config.js"></script>
   <script src="data/meta.js"></script>
   <script src="data/ch01.js"></script>
   <script src="data/ch02.js"></script>
@@ -773,5 +925,7 @@
   <script src="data/ch09.js"></script>
   <script src="js/app.js"></script>
   <script src="js/passport.js"></script>
+  <script src="js/firebase-service.js"></script>
+  <script src="js/teacher-dashboard.js"></script>
 </body>
 </html>
